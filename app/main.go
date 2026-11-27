@@ -17,6 +17,7 @@ type BillingData struct {
 	Description string
 	Id          bigquery.NullString
 	Total       float64
+	Cost        float64
 }
 
 func queryBigQuery(ctx context.Context, client *bigquery.Client, projectID, dataset string) ([]BillingData, error) {
@@ -30,7 +31,8 @@ SELECT
      SUM(credit.amount)
    FROM
      UNNEST(credits) AS credit
-  ), 0)) AS total
+  ), 0)) AS total,
+  SUM(cost) AS cost
 FROM
   %s.billing.%s
 WHERE invoice.month LIKE FORMAT_TIMESTAMP('%%Y%%m', CURRENT_TIMESTAMP())
@@ -81,7 +83,12 @@ func sendToDatadog(data []BillingData) error {
 				fmt.Sprintf("project:%s", d.Id),
 			},
 		}
-		err := client.PostMetrics([]datadog.Metric{metric})
+		costMetric := metric
+		costMetric.Metric = stringPtr("gcp.billing.cost")
+		costMetric.Points = []datadog.DataPoint{
+			{metric.Points[0][0], float64Ptr(d.Cost)},
+		}
+		err := client.PostMetrics([]datadog.Metric{metric, costMetric})
 		if err != nil {
 			return err
 		}
